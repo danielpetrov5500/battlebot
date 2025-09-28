@@ -1,0 +1,713 @@
+'=========================================================================
+'Initialization Инициализация:
+'-----------------------------
+option explicit
+' Дефиниции
+'================================================================
+#define MaxStage 5 'Етапи в обиколката: min 2 - max 9
+'================================================================
+#define StartTimeOut     5000      ' 5 секунди таймаут преди включване
+#define StopTimeOut      5000      ' 5 секунди таймаут след спиране
+#define Time_NOtoNC        50      ' Време за превключване при преминаване през магнит между NO и NC изход на магнитния сензор
+#define MagnetTimeSteps    10      ' Лимит от 1 секунда за преминаване през магнит - не се използва
+#define TimeLoop            1      ' Таймаут за основния цикъл
+#define PulsWidth         300      ' Дължина на ипулса за включване/изключване на Go Pro ( ms )
+'
+'За задаване на приоритети за управление по време на обиколка
+#define Serial 0   ' Софтуерно управление
+#define RC     1   ' Импулсен вход - Дистанционно управление
+#define Analog 2   ' Ръчно управление
+
+'
+#define HighPriority 1      ' Най-висок приоритет
+'
+'За цифровите изходи
+#define Rele           1        ' Реле Пусково 
+#define Pulse_GoPro    2        ' Импулс при Старт и Стоп за управление на Go Pro
+#define LED_Light      3        ' Високо Ниво след Старт и Ниско ниво след Стоп за управление на LED-осветление 
+#define Damage_LED     4        ' Авария! Повредени сензори, изпуснати магнити, много магнити по трасето, Разлика в оборотите.
+
+'Таймаути за мигане на свтодиодите при грешки
+'#define TPassDamage    500					' 0.5 секунди ?????????????????????
+'#define TEndDamage    1000					'   1 секундa ?????????????????????
+'#define TCountDamage  2000					'   2 секундa ?????????????????????
+'
+'За цифрови входове
+#define DI_Brake       1    'Спирачка - не се използва.
+#define DI_Direction   2    'Ключ за посока на движение (червеният бутон) - не се използва
+#define DI_Accelerator 3    'Масур за ускорение
+'
+#define DI_Pass     4   'Вход сензор "Преминаване"
+#define DI_Pass_NC  9   'Вход сензор "Преминаване" - Нормално-Затворен (NC) - конфигурира се с активно ниско ниво
+
+#define DI_End      5   'Вход сензор "Край"
+#define DI_End_NC  10   'Вход сензор "Край" - Нормално-Затворен (NC)- конфигурира се с активно ниско ниво
+'
+#define DI_Speed    6   'Вход от дистанционно за управление на скорост - конфигурира се ато импулсен вход
+#define DI_Ready    7   'Вход от дистанционно за разрешение за дистанционно управление - защитата от неволно запускане - конфигурира се ато импулсен вход
+'
+#define DI_Ready_Sens   500   ' Чувствителност на защитата от неволно запускане на дистанционното управление (500 = 50%)
+#define AllowCountErr   200   ' Не се ползва - Допустима грешка до среща на магнит (край на етап)- процентна (100 = 10%)
+#define AllowDifCount   2500  ' Допустима грешка от разлика в оборотите между двата двигателя
+#define Lenght_magnets  120   ' 120 - < 0.24 m Дължина на участъка, в който може да се разположат няколко магнита за промяна на етап
+#define NoCritical_Stage  1   ' Не-критичен етап. Ако се пропусне магнит на този или следващ етап - Спира и продължава със сейфти скорост.
+'
+'Двигател - управление
+#define Stop_motor  0       ' Скорот на мотора 0% - спиране
+
+#define Motor_1     1       ' Двигател 1
+#define Motor_2     2       ' Двигател 2
+
+#define MaxSpeed         1000       ' Максимална скорост в проценти  х10 %
+#define Deceleration    20000       ' Номинално забавяне в об./мин x100 
+#define MaxDeceleration 30000       ' Максимално забавяне в об./мин x100
+#define SafetySpeed       80       ' Сейфти скорост при повреда 80 - 8%
+
+'Клетки от паметта:
+#define Memory_Big_difference   11           ' В клетка 11 се записва разликата в оборотите на двата двигателя, когсто тя надвишава определена граница 
+#define Memory_Lost_Magnet      12           ' В клетла 12 се записват оборотите ако има неотчетен от сензорите магнит по трасето
+#define Memory_Pass_Damage      15           ' В клетка 15 се записва число, когато има повреден сензор "Pass" -> 49 
+#define Memory_End_Damage		16           ' В клетка 16 се записва число, когато има повреден сензор "End"  -> 50
+#define Pass_Damage_Code        49           ' Код за повреда на сензор Pass
+#define End_Damage_Code         50           ' Код за повреда на сензор End
+#define Memory_More_Magnets     17           ' В клетка 17 се записва броя на намерените магнити при Грешка "Много магнити"
+
+'Дефиниции на променливи
+Dim Priority           as Integer         'Приоритетен ранг 1..3
+Dim Sensor_Pass        as Boolean         'Състояние на Магнитен сензор "Преминаване"
+Dim Sensor_Pass_NC     as Boolean         'Състояние на Магнитен сензор "Преминаване" - нормално-затворен контакт
+Dim Sensor_Pass_OK     as Boolean         'Състояние на Магнитен сензор "Преминаване" - "Залепнал"
+Dim Sensor_Pass_Front  as Boolean         'Магнит пред сензор Pass
+Dim Sensor_End         as Boolean         'Състояние на Магнитен сензор "Край"
+Dim Sensor_End_NC      as Boolean         'Състояние на Магнитен сензор "Край" - нормално-затворен контакт
+Dim Sensor_End_OK      as Boolean         'Състояние на Магнитен сензор "Край" - "Залепнал"
+Dim Sensor_End_Front   as Boolean         'Магнит пред сензор End
+'
+Dim TimeCount          as Integer         'Брояч на време, за което количката трябва да премине през магнит
+'
+Dim SpeedArray[10]     as Integer         'Масив за програмирани скорости
+Dim PatchArray[10]     as Integer         'Масив с разстояния между сензорите в относителни единици
+Dim AccelArray[10]     as Integer         'Масив с ускорения по етапи
+Dim DecelArray[10]     as Integer         'Масив със забавяния по етапи
+Dim PatchBox           as Integer         'Път в бокса
+'
+Dim CountMotor_1       as Integer         'Брояч на обооротите на Двигател 1
+Dim CountMotor_2       as Integer         'Брояч на обооротите на Двигател 2
+Dim CountAverage       as Integer         'Среден брой на оборотите
+Dim DifCountError      as Integer         'Грешка от приплъзване
+Dim DifCountDamage     as Boolean         'Грешка при голяма разлика в направените обороти на двигателите
+Dim CountDamage        as Boolean         'Грешка при липса на магнит (повечи обороти на двигателя преди да срещне магнит)
+Dim AbsErrCount        as Integer         'Абсолютна грешка на броя на завъртанията (оборотите): "Зададено" - "Завъртания на двигателите"
+Dim RelativeErrCount   as Integer         'Относителна грешка от разликата на зададения брой обороти и текущо ивъртяните от двигателите.
+Dim CountWriten        as Integer         'Записани обороти
+
+Dim Stage              as Integer         'Текущ етап
+Dim MotorSpeed         as Integer         'Скорост на моторите в % х 10
+Dim ManualVelocity     as Integer         'Ръчна скорост
+Dim SetVelocity        as Integer         'Зададена скорост - от Масива за скорости и нормирана
+'
+Dim ManualControl      as Boolean         'Ръчно управление Разрешено
+Dim Tour_Run           as Boolean         'Разрешено е продължаване на обиколката (Обиколката тече)
+Dim Safety_Run         as Boolean         'Разрешено е движение със сейфти скорост 
+Dim Too_More_Magnets   as Boolean         'Прекалено много магнити (репери) по трасето
+Dim Program_Control    as Boolean         'Програмно управление
+ 
+'
+Dim Damage             as Boolean         'Повреда
+Dim CriticalDamage     as Boolean         'Критична повреда
+Dim SensorPassDamage   as Boolean         'Повреден магнитен сензор Pass
+Dim SensorEndDamage    as Boolean         'Повреден магнитен сензор End
+Dim LostMagnetPass     as Boolean         'Изгубен магнит Pass
+Dim LostMagnetEnd      as Boolean         'Изгубен магнит End
+'
+'За дистанционното
+Dim RC_Ready           as Integer         'Дистанционно - натиснато
+Dim RC_Speed           as Integer         'Зададена скорост от дистанционното
+Dim RC_Enable          as Boolean         'Разрешено е дистанционно управление
+Dim RC_Run             as Boolean         'Движение под дистанционно управление
+
+'За Data Log:
+Dim MotorAmp_1         as Integer         'Ток на мотор 1 [Ax10]
+Dim MotorAmp_2         as Integer         'Ток на мотор 2 [Ax10]
+Dim MotorSpeed_1       as Integer         'Скорост на мотор 1 - RPM
+Dim MotorSpeed_2       as Integer         'Скорост на мотор 2 - RPM
+
+
+'За пускане/спиране на Go Pro
+Dim CountForPulse      as Integer         ' Брой програмни цикъла за импулс
+Dim OneWayPas          as Boolean         ' Mинавано ли е през цикъл за запускане на Go Pro
+
+
+
+' ЗАПУСКАНЕ
+'======================================================================================
+ 
+'Установяване на изхода за управлление на релето за безударно включване на захранването
+'в изключено състояние.
+'DO 1 - D4 трябва да бъде конфигуриран от меню "Configuration" в: Active Level - "High"!!!
+
+'Установява цифрови изходи D1 .. D4 
+
+setcommand(_DRES, Rele)             ' Излючване на DO 1 (релето) при включване на контролера
+setcommand(_DRES, Pulse_GoPro)      ' Излючване на DO 2 - OFF
+setcommand(_DRES, LED_Light)        ' Излючване на DO 3 - OFF
+'
+setcommand(_DSET, Damage_LED)       ' Включване на DO 4 - "Повреда" - включване за тест - ON
+'
+wait(StartTimeOut)                  ' Таймаут за безударно включване на захранването Vmot
+'
+setcommand(_DSET, Rele)             ' Включване на DO1 (релето за Vmot) за опеделено време след включване на контролера
+'
+setcommand(_DRES, Damage_LED)       ' Излючване на DO 4 - "Повреда" - OFF
+'
+CountForPulse = PulsWidth / TimeLoop ' Определяме броя на програмните цикли за изработка на импулса за управление на Go Pro
+'
+'Print("Ready", "\n")
+
+'=====================================================================================
+'
+'Масиви със скоростите и разстояниятята по етапи. Да се съгласуват с броя на етапите!!!! 
+
+'Скорости по етапи:
+'Ако стойността е по-голяма от 1000 и по-малка от 2000 - етапът се минава на ръчно управление с МИНИМАЛНА стойност посочената в масива минус 1000!!!
+'Ако стойността е по-голяма от 2000 и по-малка от 3000 - етапът се минава на ръчно управление с МАКСИМАЛНА скорост, посочената в масива минус 2000!!!
+'
+SpeedArray[0] = 2100  ' Нулев етап движение в Бокс-а 
+SpeedArray[1] = 500   ' Начална скорост 500 [50%] - Първи етап
+SpeedArray[2] = 700   ' Скорост за преминаване на наклона 80%
+SpeedArray[3] = 1500  ' Ръчно управление или с мнимална скорост 500 [50%] - Втори етап. Разликата над 1000 е минималната скорост на движение
+SpeedArray[4] = 250   ' Намаляне на скоростта на 250 [10%] за финал
+SpeedArray[5] = 50    ' Намаляне на скоростта на 50 [10%] за финал
+SpeedArray[6] = 100
+SpeedArray[7] = 100
+SpeedArray[8] = 100
+SpeedArray[9] = 100
+
+'Разстояния по етапи:      Всички разстояния се дават от началото на Първи етап (старта). 
+'                          Patch =(([метри]/(0.1*пи))*[предавателно число]  ???   1 m = 305 импулса
+PatchBox      = 1272     ' 1272 Път в бокса между двата стопа - не се използва
+PatchArray[0] = 1100     ' 314 - Нулев етап - в Бокс-а - придвижване от стартовата платформа до първи магнит - не се използва
+PatchArray[1] = 600      ' 600 Дължина на 1 етап - преминаване през клапата - оптимална за преминаването скорост
+PatchArray[2] = 30000    ' Дължина на 2 етап - ускорение за преодоляване на наклона с по-голям аванс заради боксуването
+PatchArray[3] = 100500   ' 103000 Дължина на 3 етап - свободно движение (минимална постоянна скорост + ръчно управление до максимална)
+PatchArray[4] = 4800     ' 4300 Дължина на 4 етап - Наближаване на финала - ниска скорост
+PatchArray[5] = 1000     ' 910 Дължина на 5 етап - непосредствено преди финала - минимална скорост
+PatchArray[6] = 100
+PatchArray[7] = 100
+PatchArray[8] = 100
+PatchArray[9] = 100
+
+' Ускорения по етапи:    x0.1  оборота за секунда
+AccelArray[0] = 6000
+AccelArray[1] = 6000   ' 20000
+AccelArray[2] = 6000   ' 10000
+AccelArray[3] = 6000   ' 20000
+AccelArray[4] = 6000   ' 10000
+AccelArray[5] = 6000   ' 10000
+AccelArray[6] = 6000
+AccelArray[7] = 6000
+AccelArray[8] = 6000
+AccelArray[9] = 6000
+
+
+' Забавяния по етапи:    x0.1  оборота за секунда
+
+DecelArray[0] = 30000 
+DecelArray[1] = 10000
+DecelArray[2] = 10000 
+DecelArray[3] = 10000
+DecelArray[4] = 10000 
+DecelArray[5] = 10000
+DecelArray[6] = 30000 
+DecelArray[7] = 30000
+DecelArray[8] = 30000 
+DecelArray[9] = 30000
+
+
+
+'=========================================================================
+' НАЧАЛО
+'=========================================================================
+' Начална конфигурация (установяване)
+'
+setconfig(_CPRI, HighPriority, Serial) ' Първоначално Приоритет на програмното управление
+Gosub Reset_counter                    ' Нулира брояча на оборотите на двигателите
+Gosub NominalDecelerationMode          ' За първа обиколка - номинално забаявяне на оборотите.
+
+Program_Control   = True               ' Първоначално Програмно управление разрешено
+Too_More_Magnets  = False              ' Първоначално Няма повече магнити (репери) по трасето от зададените етапи 
+RC_Run            = False              ' Първоначално Не сме под Дистанционно управление в началото
+Sensor_Pass_Front = False              ' Няма магнит пред сензор Pass
+Sensor_End_Front  = False              ' Няма магнит пред сензор End
+SensorPassDamage  = False              ' Първоначално сензор Sass - Здрав
+SensorEndDamage   = False              ' Първоначално сензор End - Здрав
+Damage            = False              ' Първоначално Няма повреда
+RC_Run            = False              ' Първоначално - ръчно управление
+Tour_Run          = True               ' Започната обиколка
+MotorSpeed        = 0                  ' Първоначално Нулева скорост на двигателите (в началото)
+Stage             = 0                  ' Първоначално в бокса - етап 0
+OneWayPas         = False              ' Първоначално не е минавано през цикъл за запускане на Go Pro
+
+
+'
+' ----------------------------------------------------------------------------------------------------------------------------
+
+Print("Program RUN!", "\n")
+ 
+   Do                                                        ' Начало на сканиране входовете за управление
+'      Print("New Scan", "\n")                               ' Ново сканиране
+	  Gosub ScanInputs                                       ' Сканиране на входовете
+      Gosub ErrorControl                                     ' Проверка на наличие на повреди / грешки
+ 	  if RC_Enable then                                      ' Ако е натиснат спусъка на дистанционното
+	     RC_Run = True                                       ' Вдигаме флаг за използване на дистанционното управление по време на обиколка
+         MotorSpeed = RC_speed                               ' Скоросттта на двигателите е тази, зададена от дистанционното
+'		 Print("RC Speed: ", MotorSpeed, "\n")
+         Gosub Start_Motors                                  ' Запускаме двигателите
+      else                                                   ' Ако не е натиснат спусъка на дистанционното, прилага се програмно управление - по етапи
+         if RC_Run then                                      ' Но ако е бил натиснат по време на обиколката
+	        Gosub Stop_Motors                                ' Спираме двигателите (чакаме нова команда от дистанционното и преминаване през стопов магнит, който да свали флага RC_Run.
+         else		                                         ' Ако не е бил натискан бутон на дистанционното управление
+			Gosub AccelerationControl                        ' Задаване на ускорение за етапа
+			Gosub DecelerationControl                        ' Задаване на забавяне за етапа
+			Gosub SpeedProgramControl                        ' Продължаваме с програмата за програмно управление
+'	         Print("Speed Array: ", SpeedArray[Stage], "\n")
+'            Print("Motor Speed: ", MotorSpeed, "\n")
+			Gosub Start_Motors                               ' Пускаме моторите с параметри по програма (в масива)
+		    Gosub SensorPassLogic                            ' Логика за проверка на магнити за етапи (Pass-сензор)
+		 end if	
+	  end if
+      Gosub SensorEndLogic                                   ' Логика за проверка при магнити за спиране (End-сензор)
+	  if RC_Run then                                         ' Ако е в режим на дистанционно управление:
+	     Damage = SensorEndDamage                            ' Следи за повреда само на сензорa за край,
+	  else                                                   ' иначе - на всичко:
+	     Damage = Too_More_Magnets or SensorPassDamage or SensorEndDamage or DifCountDamage or CountDamage  ' ПОВРЕДА!!!!
+	  end if
+      if (not Tour_Run)then                                  ' Ако обиколката завършва (минал през магнит за край "END"):
+		 Gosub Stop_Motors                                   ' спираме моторите.
+         if ManualVelocity = 0 then                          ' Ако газта е отпусната (за сигурност, че няма да тръгне самопроизволно)
+		    Gosub Stop_Pause                                 ' Спира и изчаква няколко (5) секунди.
+		    Gosub ResetRun                                   ' Инициализация за нова обиколка
+		 end if
+	  end if
+      Gosub Relay_control	                                 ' Управление на релетата за GOPRO камера
+	  if Damage then                                         ' Ако има повреда
+         Gosub Relay_GoPro_ON_OFF                            ' Импулс ON-OFF за изключване на GOPRO камерата.
+   		 Print("Gopro pulse \n")
+         setcommand(_DRES, LED_Light)                        ' Изключване на DO3 ("LED светлини"), когато обиколката приключи. 
+      	 Print("Ligt OFF \n")
+		 Gosub Stop_Pause                                    ' Спира и изчаква няколко (5) секунди.
+	  end if	 
+'      Print("Stage: ", Stage, "\n")
+      wait(TimeLoop)	                                     ' Таймаут на основния цикъл
+   Loop While (not Damage)                                   ' Излиза от цикъла за обиколка ако има повреда. Позволява работа с дистанционното управление
+'-------- При повреда --------------------------------------------------------------------------------------------------------------------------------------------   
+   Print("Damage!!!", "\n")                               ' Цел - Прибиране на количката в бокса
+   CriticalDamage = False                                 ' Предполага се, че няма критична повреда. (Предстои доразработка!!!!)
+   Safety_Run = True                                      ' Първоначално е разрешено движение със сейфти скорост
+   RC_Run = False                                         ' Първоначално не сме използвали дистанционното управление
+  
+   Gosub LED_ON                                           ' Включване на светлините за грешка
+   
+   if Stage = MaxStage and CountDamage then               ' Ако е изпуснат последния магнит (стоповия) за край на обиколка - спираме.
+      Safety_Run = False                                  ' не може да използваме сейфти скорост.
+   end if
+ 
+   if Too_More_Magnets = True then                        ' Ако има повече магнити на трасето от колкото са етапите 
+      Safety_Run = False                                  ' не може да използваме сейфти скорост.
+   end if
+  
+   Do
+   	  Gosub ScanInputs                                    ' Сканираме входовете, като по-нататък обработваме само тези за дистанционното управление
+	  Gosub SensorEndLogic                                ' Премитат ли е магнит Стоп
+
+	  if RC_Enable then                                   ' При повреда - работа само с дистанционното управление
+         RC_Run = True                                    ' Използвали сме дистанционното управление
+		 if Tour_Run then
+		    MotorSpeed = RC_speed                         ' Скорост - от дистанционното
+		    Gosub Start_Motors 
+		 end if                                           ' Стартираме моторите със скорост, зададена от дистанционното.
+      end if
+
+      if RC_Run then                                      ' Ако сме използвали дистанционното управление
+         Safety_Run = False
+	  end if
+   
+	                                    
+	  if Tour_Run and Safety_Run then                     ' Ако не е преминато през стопов магнит и е разрешено движение със сейфти скорост
+	     MotorSpeed = SafetySpeed                         ' придвижване към финала със сейфти скорост
+		 Gosub Start_Motors
+      end if	  
+ 
+	  if (not Tour_Run)then
+	     if RC_Run then                                   ' Ако срещне магнит END и дистанционното е включвано
+		     Gosub Stop_Motors
+		     if RC_speed = 0 then                             ' Ако газта и палеца за разрешение са отпуснати (за сигурност, че няма да тръгне самопроизволно)
+		        Tour_Run = True                               ' Вдигаме флаг че може да продължим работата с дистанционното.
+		        Print("Stop and RC speed = 0 \n")
+		     end if
+         else
+		    Gosub Stop_Motors 
+'		    Print("END and not RC \n")	
+		end if
+	  end if
+	  
+	  if (Safety_Run = False) and (RC_Run = False) then               ' Ако е забранено движението със сейфти скорост и не е включвано дистанционното 
+         Gosub Stop_Motors                              ' Спира двигателите.
+'	     Print("not Safety and not RC \n")
+	  end if
+      wait(TimeLoop)
+   Loop While not CriticalDamage                          ' Излиза от програмата при Критична повреда ( Предстои доразработка!!!!)
+
+'-------- End_of_Program: -------------------------------------------------------------------------------------------
+Gosub Stop_Motors
+Gosub LED_ON 
+Print("Critical Damage!!! End of Program!!!", "\n")
+Terminate		 
+'-------- КРАЙ -----------------------------------------------------------------------------------------------------------	  	 
+
+
+'================== Подпрограми: ================================================================================================
+
+
+'--- Управление на двигателите ----------------------------------------------------------------------------------
+
+'--- Запускане 
+
+Start_Motors:
+	if MotorSpeed = 0 then                                   'Ако скоростта на двигателите е 0, спираме двигателите.
+	   Gosub Stop_Motors
+	else
+	   if MotorSpeed > MaxSpeed then MotorSpeed = MaxSpeed   ' Ако скоростта е над 100% (1000) става 100%
+	   setcommand(_GO, Motor_1, MotorSpeed)                  ' Задаване на скоростта на Двигател 1
+	   setcommand(_GO, Motor_2, MotorSpeed)                  ' Задаване на скоростта на Двигател 2
+	   '
+	   Gosub DataLog                                         ' Сбор на информация
+	   '
+	end if
+return
+
+'--- Спиране
+ 
+Stop_Motors:
+    if RC_Run then                                           ' Ако сме в режим на дистанционно управление
+	   Gosub MaxDecelerationMode                             ' Максимално бързо спиране
+	else                                                     ' иначе
+	   Gosub DecelerationControl                             ' Забавяне, съглано записаното в масива за забавяне
+	end if
+	setcommand(_MS, Motor_1)                                 ' Спиране на Двигател 1
+    setcommand(_MS, Motor_2)                                 ' Спиране на Двигател 2
+'    Print("Stop Motors!", "\n")
+return
+
+
+'--- Сканиране на входовете --------------------------------------------------------------------------------------
+
+ScanInputs:                                                  ' Сканиране на входове:
+'	     Print("Scan inputs:", "\n")
+'		 Print("Accelerator: ", "\n")
+		 ManualVelocity = getvalue(_ANAINC, DI_Accelerator)  ' Масур за газ
+'		 Print(ManualVelocity, "\n")
+'		 Print("Pass NO: ", "\n")
+	     Sensor_Pass = getvalue(_DI, DI_Pass)                ' Сензор "Pass" - за етапи - Нормално Отворен контакт
+'		 Print(Sensor_Pass, "\n")
+'		 Print("Pass NC: ", "\n")
+         Sensor_Pass_NC = getvalue(_DI, DI_Pass_NC)          ' Сензор "Pass" - за етапи - Нормално Затворен контакт
+'		 Print(Sensor_Pass_NC, "\n")		 
+'		 Print("End NO: ", "\n")
+         Sensor_End = getvalue(_DI, DI_End)                  ' Сензор "End" - за край (стоп) - Нормално Затворен контакт
+'		 Print(Sensor_End, "\n")
+'		 Print("End NC: ", "\n")
+         Sensor_End_NC = getvalue(_DI, DI_End_NC)            ' Сензор "End" - за край (стоп) - Нормално Отврен контакт
+'		 Print(Sensor_End_NC, "\n")
+'		 Print("Remote Enable: ", "\n")
+		 Gosub RemoteEnable                                  ' Спусък на дистанцiонно Spectrum за рзазрешаване на Дистанционно управление
+'        Print(RC_Enable, "\n")
+'		 Print("Remote Speed: ", "\n")
+		 Gosub RemoteSpeed                                   ' Колело на дистанционнo Spectrum за скорост и посока на движение
+'		 Print(RC_speed, "\n")
+'		 Print("Count Moror 1 rotation: ", "\n")
+		 CountMotor_1 = Abs(getvalue(_BLCNTR, Motor_1))            ' Брояч на оборотите на Мотор 1
+'		 Print(CountMotor_1, "\n")
+'        Print("Count Moror 2 rotation: ", "\n")
+		 CountMotor_2 = Abs(getvalue(_BLCNTR, Motor_2))            ' Брояч на оборотите на Мотор 2
+'		 Print(CountMotor_2, "\n")
+return
+
+'---- Анализ на грешки --------------------------------------------------------------------------------------------
+
+ErrorControl:
+'Контрол на магнитните сензори:
+  	  if Sensor_Pass <> Sensor_Pass_NC then                         ' Ако има неравнозначност между нормално-отворения и нормално затворения контакт:
+	     wait(Time_NOtoNC)                                          ' Таймаут за превключване NO/NC за избягване на грешка
+ 	     Sensor_Pass = getvalue(_DI, DI_Pass)                       ' Повторно четене на състоянието
+         Sensor_Pass_NC = getvalue(_DI, DI_Pass_NC)                 ' Повторно четене на състоянието
+ 		 if Sensor_Pass <> Sensor_Pass_NC then                      ' Повторна проверка - защита от закъснение при превключване 
+'		   Print("Sensor Pass is Damage: ", Sensor_Pass," : ", Sensor_Pass_NC, "\n")
+	       Setcommand(_VAR, Memory_Pass_Damage, Pass_Damage_Code)   ' При повреда на сензор "Pass", в клетка 15 записваме число 49 (DIN4 и DIN9)
+		   SensorPassDamage = True                                  ' Сензор "Pass" е повреден
+		 end if
+	  else
+		 SensorPassDamage = False                                   ' иначе не е повреден ( т.е. здрав)
+	  end if	 
+'	  	  
+	  if Sensor_End <> Sensor_End_NC then              ' Ако има неравнозначност между нормално-отворения и нормално затворения контакт:
+	     wait(Time_NOtoNC)                             ' Таймаут за превключване NO/NC избягване на грешка
+	     Sensor_End = getvalue(_DI, DI_End)            ' Повторно четене на състоянието
+		 Sensor_End_NC = getvalue(_DI, DI_End_NC)      ' Повторно четене на състоянието
+		 if Sensor_End <> Sensor_End_NC then           ' Повторна проверка - защита от закъснение при превключване 
+'		   Print("Sensor End is Damage: ",Sensor_End, " : ", Sensor_End_NC, "\n")
+	       Setcommand(_VAR, Memory_Pass_Damage, Pass_Damage_Code)                    ' При повреда на сензор "End", в клетка 16 записваме число 50 (DIN5 и DIN10)
+		   SensorEndDamage = True                                                    ' Сензор "End" е повреден
+		 end if
+	  else
+	     SensorEndDamage = False                       ' иначе не е повреден ( т.е. здрав)
+	  end if	 
+'Контрол на синхронното въртене на двигателите и колелетата към тях:
+   if Stage <> 0 then
+	  CountAverage = (CountMotor_1 + CountMotor_2)/2                             ' Среден брой на направените обороти на двата двигателя
+'	  Print("Count Average turns: ", CountAverage, "\n")
+      DifCountError = Abs((Abs(CountMotor_1 - CountMotor_2)) - CountAverage) / 100    ' Относителна грешка между направените обороти на двигателите  - на 100 завъртания
+'	  Print("Dif Count Error: ", DifCountError, "\n")
+'	  Print("AllowDifCount: ", AllowDifCount, "\n")
+	  if (DifCountError > AllowDifCount) then                                    ' Ако има Разлика между Оборотите на двата двигателя:
+'	     Print("Diference count Motor 1 to Motor 2: ", (DifCountError), "\n")
+		 Setcommand(_VAR, Memory_Big_difference, DifCountError)                  ' записва Разликата между Оборотите на двигателите в User Variable на адрес 11.
+		 DifCountDamage = True                                                   ' Има Механична ПОВРЕДА в двигател или неправилна Конфигурация
+	  else
+	     DifCountDamage = False                                                  ' Двигател и конфигурация - изправни
+	  end if
+'Контрол броя на оборотите спрямо записаните в масива:	  
+	  if CountAverage > PatchArray[Stage] then                                   ' Ако броят на оборотите за даден етап се различава от записаните в масива  
+'	     Print("No magnet on the stage! Count:", CountAverage,"\n")
+'		 Print("Nominal count is:",PatchArray[Stage], "\n")
+		 Setcommand(_VAR, Memory_Lost_Magnet, CountAverage)                      ' записва оборотите на двигателя в User Variable на адрес 12.
+		 if Stage <= NoCritical_Stage then                                       ' Ако етапът не е от последните, не е краен (критичен)
+		    Gosub New_Stage                                                      ' НОВ ЕТАП !!
+		 else
+            CountDamage = True                                                   ' Имаме ПОВРЕДА - Изпуснат магнит!
+		 end if
+	  else 
+	     CountDamage = False                                                     ' Няма ПОВРЕДА 
+	  end if
+	  if CountDamage or DifCountDamage then
+	     setcommand(_DSET, Damage_LED)            ' Включване на DO4 (Светва светодиод "Повреда - липсва магнит или голямо разминавне в скоростите на двигателите")
+	  end if
+'Контрол броя на магнитите по трасето	  	 	  	 	
+	  if Stage > MaxStage then                           ' Ако магнитите за етапи са повече от етапите 
+		 Too_More_Magnets = True                         ' грешка - много магнити по трасето (повече етапи от зададените)
+		 Setcommand(_VAR, Memory_More_Magnets, Stage)    ' записва оборотите на двигателя в User Variable на адрес 17.
+		 Tour_Run = False                                ' Край на обиколката
+	  else                                               ' иначе
+		 Too_More_Magnets = False                        ' няма грешка.
+	  end if
+   end if	  
+return
+
+'---- Дистанционно управление -------------------------------------------------------------------------------------
+
+' Разрешение: 
+RemoteEnable:
+'      Print("RC_Ready: ", "\n")
+	  RC_Ready = Abs(getvalue(_PIC, DI_Ready))
+      if RC_Ready > DI_Ready_Sens then
+         RC_Enable = True
+	  else
+	     RC_Enable = False
+	  end if
+'	  Print("RC_R: ", RC_Ready, "\n")
+return
+
+' Контрол:
+RemoteSpeed:
+'      Print("RC_Speed: ", "\n")
+      if RC_Enable then 
+	     RC_speed = getvalue(_PIC, DI_Speed)
+	  else
+		 RC_speed = 0
+	  end if
+'	  Print("RC_S: ", RC_speed, "\n")
+return
+'---- Управление  на скоростта ----------------------------------------------------------------------------------------------------------
+SpeedProgramControl:
+         if SpeedArray[Stage] > 2000 then                            ' При ограничение за МАКСИМАЛНА скорост- не по-висока от (SpeedArray[Stage] - 2000)
+		    SetVelocity = SpeedArray[Stage] - 2000           ' Нормираме скоростта 
+			if ManualVelocity > SetVelocity then             ' - до НЕ ПО-ВИСОКА от обявеното в масива число над 2000
+		       MotorSpeed = SetVelocity                      ' Ако е по-голяма - зареждаме максималната
+		    else
+		       MotorSpeed = ManualVelocity                   ' Ако е по-малка - колкото е зададена с масура
+		    end if
+		 else
+		    if SpeedArray[Stage] > 1000 then                 ' При задължителна МИНИМАЛНА скорост - не по-малка от (SpeedArray[Stage] - 1000)
+		       SetVelocity = SpeedArray[Stage] - 1000        ' Нормираме скоростта
+			   if ManualVelocity < SetVelocity then          '  - до НЕ ПО-НИСКА от обявеното в масива число над 1000
+		          MotorSpeed = SetVelocity                   ' При по-ниска от зададената - зарежда минималната
+		 	   else
+		          MotorSpeed = ManualVelocity                ' При по-висока - колкото е зададена с масура
+		       end if
+			else
+			   if SpeedArray[Stage] > 0 then                 'Когато скоростта e твърдо зададена (0 < SpeedArray[Stage] < 1000),     
+			      MotorSpeed = SpeedArray[Stage]             ' - скоростта е SpeedArray[Stage]
+			   else
+			      MotorSpeed = ManualVelocity                'В останалия случай, когато SpeedArray[Stage] = 0 - Ръчно управлебие без ограничения за минимална и максимална скорост
+			   end if
+			end if 
+		 end if
+return
+
+'---- Управление на Ускорението ------------------------------------------------------------------------------------------------------------
+AccelerationControl:
+   setconfig(_MAC, Motor_1, AccelArray[Stage])             ' Установяване на ускорение - мотор 1
+   setconfig(_MAC, Motor_2, AccelArray[Stage])             ' Установяване на ускорение - мотор 2
+return
+
+'---- Управление на Забавянето -------------------------------------------------------------------------------------------------------------
+DecelerationControl:
+   setconfig(_MDEC, Motor_1, DecelArray[Stage])             ' Установяване на забавяне - мотор 1
+   setconfig(_MDEC, Motor_2, DecelArray[Stage])             ' Установяване на забавяне - мотор 2
+return
+' ---- Логика при преминаване магнит през сензор PASS --------------------------------------------------------------------------------------------------------------------------
+
+SensorPassLogic:
+      if Sensor_Pass then                                ' Ако е засечен магнит от сензора за етап
+	     if (CountAverage > Lenght_magnets) or (Stage = 0) then      ' Ако броячът е по-голям или сме в бокса, тогава сме преминали учатъка за разполагане на няколко магнита										' 
+	        if not Sensor_Pass_Front then                ' Ако магниът до сега не е бил пред сензора за етап,
+		       Gosub New_Stage                           ' Инициализация на НОВ ЕТАП
+     	       Sensor_Pass_Front = True                  ' Вдигаме флага за магнит пред сензора - магнитът вече е пред сензора,
+		    end if
+		 end if
+	  else                                               ' Иначе (Ако магнитът вече е преминал и не се засича от сензораече не е пред сензора)
+		 if Sensor_Pass_Front then                       ' И ако до сега е имало магнит пред него (флагът за наличие на магнит Sensor_Pass_Front е вдигнат)
+		    Sensor_Pass_Front = False                    ' тогава спускаме флага за наличие на магнит пред сензора.
+'			 Print("Magnet is NOT on front of PASS sensor. New Stage", "\n")
+		 end if
+	  end if 
+	  
+
+return
+
+
+' ---- Логика при преминаване магнит през сензор END --------------------------------------------------------------------------------------------------------------------------
+
+
+SensorEndLogic:
+	  if Sensor_End then                                     ' Ако е засечен магнит от сензора за обиколка
+	     if not Sensor_End_Front then  
+'		 Print("Magnet is on front of End sensor", "\n")                  
+			Sensor_End_Front = True                          ' Вдигаме флага за магнит пред сензора
+		 end if
+	  else
+	     if Sensor_End_Front then                            ' Магнитът вече не е пред сензора
+	        Sensor_End_Front = False
+			Tour_Run = False
+			   Setcommand(_VAR, (Stage+1), CountAverage)    ' Съхраняваме направените обороти в паметта за статистическо изследване
+			   ' CountWriten = Getvalue(_VAR, (Stage+1))     ' Прочитаме паметта ( само за проба, дали работи вярно функцията)
+		       ' Print("End Stage: ", (Stage), " Count: ", CountWriten, "\n")                     ' Отпечатваме записана променлива
+			   Print("The Trolay leave magnet END. New RUN!", "\n")  ' При последно прочитане - нова обиколка (по заден фронт)
+'            CountDamage = True           ' За бъдещо развитие - ако се мине през магнит за Край да се изчиства грешката.
+		 end if			   
+      end if
+return
+
+
+' ---- Нов етап в обиколката -----------------------------------------------------------------
+
+New_Stage:
+	Stage++                                      ' преминаваме към СЛЕДВАЩ ЕТАП (При първо прочитане - нов етап - по преден фронт) 
+	Setcommand(_VAR, Stage, CountAverage)        ' запис на брояча на оборотите в User Variable.
+'   Print("Magnet is on front of PASS sensor. Stage: ", (Stage - 1), " Count: ", CountAverage, "\n")                     ' Нов етап
+	Gosub Reset_counter
+return
+
+
+' ---- Крй на обиколка и подготовка за наова -----------------------------------------------------------------
+
+ResetRun:
+	Gosub Reset_counter  ' Нулираме брояча на обороти
+    Stage = 0            ' Нулираме етапите
+	Tour_Run = True      ' Начало на обиколка (готовност)
+	OneWayPas = False    ' Сваляме флага, че сме минавали през цикъл за запускане на Go Pro
+	RC_Run = False       ' Сваляме флага за това, че сме използвали дистанционно управление по време на обиколката.
+return
+
+
+'----Нулиране на брояча на оборотите на двигателя:--------------------------------------------------------------------------------
+
+Reset_counter:
+'   Print("Reset Counter", "\n")
+   setcommand(_SBLCNTR, Motor_1, 0) ' Нулира брояча на Двигател 1
+   setcommand(_SBLCNTR, Motor_2, 0) ' Нулира брояча на Двигател 2
+return   
+
+
+Stop_Pause:
+	Gosub Stop_Motors                                ' Спираме двигателите;
+	Print("Stop and Pause", "\n")
+	wait(StopTimeOut)                                ' Таймаут при спиране в бокса. Не позволява тръгване веднага.
+return
+
+'------ Параметризиране на забавянето -----------------------------------------------------------------------
+MaxDecelerationMode:
+   setconfig(_MDEC, Motor_1, MaxDeceleration)             ' Установяване на Максимална скорост на спиране - мотор 1
+   setconfig(_MDEC, Motor_2, MaxDeceleration)             ' Установяване на Максимална скорост на спиране - мотор 2
+return
+' -----
+NominalDecelerationMode:
+   setconfig(_MDEC, Motor_1, Deceleration)             ' Установяване на Номинална скорост на спиране - мотор 1
+   setconfig(_MDEC, Motor_2, Deceleration)             ' Установяване на Номинална скорост на спиране - мотор 2
+return
+'---- Datalog --------------------------------------------------------------------------------------------------
+
+Datalog:
+       Print("\n", Stage, ", ")                   ' Етап - цяло число
+       Print(MotorSpeed, ", ")                    ' Зададена мощност от програмата в % - реално число [x 0.1]
+	   MotorAmp_1 = getvalue(_MOTAMPS, Motor_1)               '
+	   Print(MotorAmp_1, ", ")                    ' Ток в Мотор 1 - реално число [x 0.1]
+	   MotorAmp_2 = getvalue(_MOTAMPS, Motor_2)
+	   Print(MotorAmp_2, ", ")                    ' Ток в Мотор 2 - реално число [x 0.1]
+	   MotorSpeed_1 = getvalue(_BLSPEED, Motor_1)
+   	   Print(MotorSpeed_1, ", ")                  ' Обороти на Мотор 1 - цяло число
+	   MotorSpeed_2 = getvalue(_BLSPEED, Motor_2)
+   	   Print(MotorSpeed_2, ",")                   ' Обороти на Мотор 2  - цяло число и край на ред
+return
+
+'--- LED сигнализация -----------------------------------------------------------------------------------------
+
+' Постоянни светлини 
+
+
+LED_ON:
+
+   if Damage then
+      setcommand(_DSET, Damage_LED)          ' Включване на DO4 при ("Повреда Липсва магнит по трасето")
+   End if
+
+return
+	
+
+'--- Управление на изходите за контрол на камера GOPRO и LED светлини ----------------------------------------------------------
+
+Relay_control:
+      if Stage > 0 then                        ' Ако има започнат етап
+         setcommand(_DSET, LED_Light)          ' Включване на DO3 ("LED светлини"), когато количката се движи по трасето.
+      else
+         setcommand(_DRES, LED_Light)          ' Изключване на DO3 ("LED светлини"), когато обиколката приключи.   
+      end if
+   	  if Stage = 1 and (not OneWayPas) then                   ' Импулс за включване на GOPRO-камерата в начало на обиколката
+		 Gosub Relay_GoPro_ON_OFF                             ' Импулс ON-OFF
+		 OneWayPas = True                                     ' Включили сме камерата
+      end if
+      if (Stage = MaxStage) and (Sensor_End = true) and OneWayPas then      ' Импулс за изключване на GOPRO-камерата в края на обиколката след сензор End
+		 Gosub Relay_GoPro_ON_OFF                             ' Импулс ON-OFF
+		 OneWayPas = False                                    ' Изключили сме камерата
+	  end if	  
+return
+
+'--- Импулс ON-OFF на релето за включване/изключване на GOPRO-камера -------------------------------------------------
+
+Relay_GoPro_ON_OFF:
+	  setcommand(_DSET, Pulse_GoPro)      ' Включване на DO 2 - ON
+	  wait(PulsWidth)
+	  setcommand(_DRES, Pulse_GoPro)      ' Излючване на DO 2 - OFF
+return
+
+
